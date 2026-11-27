@@ -1118,6 +1118,31 @@ const uint8_t *moqt_stream_config(const moqt_stream_t *s, size_t *len) {
     return s ? s->config : NULL;
 }
 
+int moqt_client_get_link_stats(moqt_client_t *c, moqt_link_stats_t *out) {
+    if (!c || !out) return -1;
+
+    QuicConnectionStats qs;
+    if (!c->wt || wt_client_get_quic_stats(c->wt, &qs) != 0) return -1;
+
+    memset(out, 0, sizeof(*out));
+    out->send_kbps        = qs.send_kbps;
+    out->recv_kbps        = qs.recv_kbps;
+    out->bytes_sent       = qs.bytes_sent;
+    out->bytes_recv       = qs.bytes_recv;
+    out->packets_sent     = qs.packets_sent;
+    out->packets_recv     = qs.packets_recv;
+    out->packets_lost     = qs.packets_lost;
+    out->packets_acked    = qs.packets_acked;
+    out->ack_frames       = qs.ack_frames;
+    out->packets_expected = qs.packets_expected;
+    out->srtt_ms          = qs.srtt_ms;
+    out->latest_rtt_ms    = qs.latest_rtt_ms;
+    out->min_rtt_ms       = qs.min_rtt_ms;
+    out->bytes_in_flight  = qs.bytes_in_flight;
+    out->rx_loss_rate     = qs.rx_loss_rate;
+    return 0;
+}
+
 void moqt_client_set_pto_max(moqt_client_t *c, uint64_t max_ms) {
     if (!c) return;
     c->pto_max_ms = max_ms;
