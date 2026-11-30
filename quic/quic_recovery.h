@@ -114,6 +114,8 @@ typedef struct {
     int  (*queue_fn)(void *conn, const uint8_t *frames, size_t flen);
     void (*flush_fn)(void *conn);
     int  (*send_imm_fn)(void *conn, int pkt_type, const uint8_t *data, size_t len);
+    /* 普通丢包重传：必须走 cwnd/pacing。返回 0 已发送，1 暂时发不出。 */
+    int  (*retransmit_fn)(void *conn, int pkt_type, const uint8_t *data, size_t len);
     void (*on_connection_dead)(void *conn);
     void (*on_pto_keepalive)(void *conn);
 
@@ -125,6 +127,8 @@ void quic_recovery_init(QuicRecoveryCtx *ctx, void *conn, uv_loop_t *loop,
                          void (*flush_fn)(void *conn),
                          int (*send_imm_fn)(void *conn, int pkt_type,
                                             const uint8_t *data, size_t len),
+                         int (*retransmit_fn)(void *conn, int pkt_type,
+                                               const uint8_t *data, size_t len),
                          struct quic_cc *cc);
 void quic_recovery_cleanup(QuicRecoveryCtx *ctx);
 

@@ -246,6 +246,8 @@ int  quic_conn_queue_frames(void *vconn, const uint8_t *frames, size_t flen);
 void quic_conn_flush_packet(void *vconn);
 int  QuicConnectionSendImmediate(void *vconn, int pkt_type,
                                   const uint8_t *data, size_t len);
+int  QuicConnectionSendRetransmit(void *vconn, int pkt_type,
+                                   const uint8_t *data, size_t len);
 
 /* 握手完成时统一读取 TLS 协商结果：cipher suite + ALPN。
  *
@@ -687,6 +689,18 @@ void quic_conn_queue_ack(void *vconn) {
     conn->stats_ack_frames_++;
     log_ack_observability(conn, "queued", ack.largest_acknowledged,
                           ack.first_ack_range, ack.num_ranges, alen);
+
+    /* ACK-only 优先快速返回：没有待发数据时直接发 ACK-only 包，
+     * 不走 cwnd/pacing。RFC 9002 §7.7 明确 ACK-only 不应被 pacing 延迟。
+     * 有数据待发时才把 ACK 拼进该数据包，此时它作为数据包的一部分
+     * 受正常 CC/pacing 约束。 */
+    if (conn->pkt_payload_len_ == 0) {
+        if (send_quic_packet(conn, -1, ack_buf, (size_t)alen) < 0) {
+            LOG_WARN("[quic-conn] ACK-only send failed (largest=%llu)",
+                     (unsigned long long)ack.largest_acknowledged);
+        }
+        return;
+    }
 
     /* ACK 帧放在最前面 */
     if (conn->pkt_payload_len_ + (size_t)alen > QUIC_MAX_PAYLOAD_LEN) {
@@ -2831,12 +2845,38 @@ int QuicConnectionStreamSetOnWritable(QuicConnection *conn, uint64_t stream_id,
     return quic_stream_set_on_writable(&conn->stream_ctx_, stream_id, cb, user);
 }
 
-/* 直接 UDP 发送 — 不经过队列/CWND/flush timer。重传专用。 */
+/* PTO probe 专用：按 RFC 9002 §7.5 可绕过 cwnd，但仍计入 in-flight。
+ * 普通丢包重传走 QuicConnectionSendRetransmit()。 */
 int QuicConnectionSendImmediate(void *vconn, int pkt_type,
                                  const uint8_t *data, size_t len) {
     QuicConnection *conn = (QuicConnection*)vconn;
     if (!conn) return -1;
     /* pkt_type=-1→短头(应用), QUIC_PKT_HANDSHAKE→长头(Handshake密钥) */
+    return send_quic_packet(conn, pkt_type, data, len);
+}
+
+/* Regular loss retransmission: one packet, but it MUST pass cwnd and pacing.
+ * PTO probes keep using QuicConnectionSendImmediate(), as RFC 9002 §7.5
+ * permits them to bypass the congestion controller while still counting
+ * them in flight. */
+int QuicConnectionSendRetransmit(void *vconn, int pkt_type,
+                                  const uint8_t *data, size_t len) {
+    QuicConnection *conn = (QuicConnection*)vconn;
+    if (!conn || !data || len == 0) return -1;
+
+    if (pkt_type == -1) {
+        if (!quic_recovery_can_send(&conn->recovery_ctx_)) {
+            log_cwnd_block(conn, "retransmit");
+            arm_flush_backoff(conn);
+            return 1;
+        }
+        refresh_pacing_rate(conn);
+        if (!pacing_send_acquire(&conn->pacer_, len, uv_hrtime())) {
+            log_pacing_block(conn);
+            arm_pacing_backoff(conn);
+            return 1;
+        }
+    }
     return send_quic_packet(conn, pkt_type, data, len);
 }
 
@@ -3214,6 +3254,7 @@ QuicConnection* QuicConnectionCreate(uv_loop_t *loop) {
     quic_recovery_init(&conn->recovery_ctx_, conn, loop,
                         quic_conn_queue_frames, quic_conn_flush_packet,
                         QuicConnectionSendImmediate,
+                        QuicConnectionSendRetransmit,
                         NULL);  /* NULL → 默认 NewReno */
     conn->recovery_ctx_.on_connection_dead = recovery_conn_dead_cb;
     conn->recovery_ctx_.on_pto_keepalive   = pto_keepalive_cb;
@@ -3706,6 +3747,7 @@ int QuicConnectionGetStats(QuicConnection *conn, QuicConnectionStats *out) {
     {
         const int lvl = QUIC_TLS_LEVEL_APPLICATION;
         const int n = conn->ack_range_count_[lvl];
+        out->ack_ranges = (uint64_t)n;
         uint64_t got = 0;
         for (int i = 0; i < n; i++) {
             got += conn->ack_ranges_[lvl][i].hi - conn->ack_ranges_[lvl][i].lo + 1;

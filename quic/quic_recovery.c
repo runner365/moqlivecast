@@ -565,18 +565,31 @@ static void detect_losses(QuicRecoveryCtx *ctx, uint64_t now_ms) {
          * bif 涨到 2MB 而 cwnd 只有 12KB，BBR 的 max_bw 塌到 1，
          * 最终就是网页端看到的「放了几秒然后卡死」。
          *
-         * 剩下的 lost 包不用急：它们还留在 chunk 表里，由同样设了上限的 PTO
-         * 兜底重传。 */
+         * 普通 fast retransmit 走 retransmit_fn（受 cwnd/pacing）；
+         * 剩下的 lost 包由设了上限的 PTO probe 兜底。 */
         #define QUIC_LOSS_RETRANSMIT_PER_PASS 4
-        if (ctx->send_imm_fn && fast_retx < QUIC_LOSS_RETRANSMIT_PER_PASS) {
+        if (fast_retx < QUIC_LOSS_RETRANSMIT_PER_PASS &&
+            p->pkt_type == -1 && ctx->retransmit_fn) {
+            ctx->current_retrans_chunk_id_ = p->chunk_id;
+            const int rr = ctx->retransmit_fn(ctx->conn_, p->pkt_type,
+                                               p->frames, p->frames_len);
+            if (rr == 0) {
+                fast_retx++;
+                if (c) {
+                    c->retrans_count++;
+                    c->last_retrans_ms = now_ms;
+                }
+            } else {
+                /* cwnd/pacing blocked: don't let a later unrelated packet
+                 * reuse this chunk id. */
+                ctx->current_retrans_chunk_id_ = UINT64_MAX;
+            }
+        } else if (fast_retx < QUIC_LOSS_RETRANSMIT_PER_PASS &&
+                   p->pkt_type != -1 && ctx->send_imm_fn) {
+            /* Handshake/Initial packets don't use the application pacer. */
             ctx->current_retrans_chunk_id_ = p->chunk_id;
             ctx->send_imm_fn(ctx->conn_, p->pkt_type, p->frames, p->frames_len);
             fast_retx++;
-            /* 必须记账：PTO 循环靠这两个字段判断「刚重传过」。
-             * 不更新的话 last_retrans_ms 停留在旧值，冷却判断恒真、
-             * PTO 会立刻把同一个 chunk 再重传一次（实测日志里
-             * 同一毫秒内出现两次重传，且 retrans=0 暴露了这点）。
-             * retrans_count 不涨还会让 :487 的 20 次断连保护失效。 */
             if (c) {
                 c->retrans_count++;
                 c->last_retrans_ms = now_ms;
@@ -694,7 +707,7 @@ static void on_pto_timer(void *user) {
      * **自锁**。这也正解释了「局域网怎么会丢这么多包」：不是网络丢的，
      * 是我们自己打崩的。bif 涨到 973KB、cwnd 卡在 12KB、新数据一个字节发不出去。
      */
-    #define QUIC_PTO_PROBES_PER_TIMER 4
+    #define QUIC_PTO_PROBES_PER_TIMER 2
     int probes_sent = 0;
     for (int i = 0; i < ctx->chunk_count_; i++) {
         QuicRecoveryChunk *c = &ctx->chunks_[i];
@@ -834,6 +847,8 @@ void quic_recovery_init(QuicRecoveryCtx *ctx, void *conn, uv_loop_t *loop,
                          void (*flush_fn)(void *conn),
                          int (*send_imm_fn)(void *conn, int pkt_type,
                                             const uint8_t *data, size_t len),
+                         int (*retransmit_fn)(void *conn, int pkt_type,
+                                               const uint8_t *data, size_t len),
                          struct quic_cc *cc) {
     memset(ctx, 0, sizeof(*ctx));
     ctx->conn_  = conn;
@@ -841,6 +856,7 @@ void quic_recovery_init(QuicRecoveryCtx *ctx, void *conn, uv_loop_t *loop,
     ctx->queue_fn = queue_fn;
     ctx->flush_fn = flush_fn;
     ctx->send_imm_fn = send_imm_fn;
+    ctx->retransmit_fn = retransmit_fn;
     /* CC 选择：改这一行即可在 BBR / CUBIC / NewReno 间切换（对照实验用） */
     ctx->cc_ = cc ? cc : quic_cc_bbr_create();
     // ctx->cc_ = cc ? cc : quic_cc_cubic_create();

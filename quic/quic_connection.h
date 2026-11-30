@@ -180,6 +180,7 @@ typedef struct QuicConnectionStats {
     uint64_t packets_acked;
 
     uint64_t ack_frames;        /* 已发出的 ACK 帧次数（上行反馈） */
+    uint64_t ack_ranges;         /* 当前保存的 ACK 区间个数 */
     uint64_t packets_expected;  /* 下行按 PN 推算的应收包数 */
     double   rx_loss_rate;      /* 下行丢包率 0..1（按 PN 空洞推算） */
 
