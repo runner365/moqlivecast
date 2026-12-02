@@ -82,6 +82,21 @@ struct quic_cc *quic_cc_bbr_create(void);
 /* 创建 CUBIC (RFC 8312) */
 struct quic_cc *quic_cc_cubic_create(void);
 
+typedef enum {
+    QUIC_CC_TYPE_NEWRENO = 1,
+    QUIC_CC_TYPE_BBR     = 2,
+    QUIC_CC_TYPE_CUBIC   = 3,
+} QUIC_CC_TYPE;
+
+static inline struct quic_cc *quic_cc_create(QUIC_CC_TYPE type) {
+    switch (type) {
+        case QUIC_CC_TYPE_NEWRENO: return quic_cc_newreno_create();
+        case QUIC_CC_TYPE_BBR:     return quic_cc_bbr_create();
+        case QUIC_CC_TYPE_CUBIC:   return quic_cc_cubic_create();
+        default: return NULL;
+    }
+}
+
 /* ── 便捷包装 ────────────────────────────── */
 
 /* 判断当前 cwnd 是否允许发送 (通用层使用) */

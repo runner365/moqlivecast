@@ -3,6 +3,7 @@
 
 #include "quic_common.h"
 #include "quic_stream.h"
+#include "quic_cc.h"
 #include <uv.h>
 #include <openssl/ssl.h>
 
@@ -16,8 +17,12 @@ extern "C" {
 
 typedef struct QuicConnection QuicConnection;
 
-/* 构造 — 客户端调用 */
+/* 构造 — 客户端调用。使用默认拥塞控制（BBRv1）。 */
 QuicConnection* QuicConnectionCreate(uv_loop_t *loop);
+
+/* 构造并显式选择拥塞控制算法。
+ * type 非法或为 0 时回退到 BBRv1；必须在连接开始发送前创建。 */
+QuicConnection* QuicConnectionCreateWithCC(uv_loop_t *loop, QUIC_CC_TYPE type);
 
 /* 析构 — 触发异步关闭链 */
 void QuicConnectionDestruct(QuicConnection *conn);

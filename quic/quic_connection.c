@@ -3061,7 +3061,8 @@ static void on_close_timer(void *user) {
     QuicConnectionDestruct(conn);
 }
 
-QuicConnection* QuicConnectionCreate(uv_loop_t *loop) {
+static QuicConnection* quic_connection_create_impl(uv_loop_t *loop,
+                                                    QUIC_CC_TYPE cc_type) {
     quic_crypto_init();
 
     if (!loop) {
@@ -3250,12 +3251,18 @@ QuicConnection* QuicConnectionCreate(uv_loop_t *loop) {
     conn->stream_ctx_.next_local_bidi_id = 0;
     conn->stream_ctx_.next_local_uni_id  = 2;
 
-    /* recovery 层 + 默认 NewReno 拥塞控制 */
+    /* recovery 层 + 调用方选择的拥塞控制（默认 BBRv1）。 */
+    struct quic_cc *cc = quic_cc_create(cc_type);
+    if (!cc) {
+        LOG_WARN("[quic-conn] invalid cc_type=%d, fallback to BBRv1",
+                 (int)cc_type);
+        cc = quic_cc_bbr_create();
+    }
     quic_recovery_init(&conn->recovery_ctx_, conn, loop,
                         quic_conn_queue_frames, quic_conn_flush_packet,
                         QuicConnectionSendImmediate,
                         QuicConnectionSendRetransmit,
-                        NULL);  /* NULL → 默认 NewReno */
+                        cc);
     conn->recovery_ctx_.on_connection_dead = recovery_conn_dead_cb;
     conn->recovery_ctx_.on_pto_keepalive   = pto_keepalive_cb;
 
@@ -3272,6 +3279,14 @@ QuicConnection* QuicConnectionCreate(uv_loop_t *loop) {
 fail:
     QuicConnectionDestruct(conn);
     return NULL;
+}
+
+QuicConnection* QuicConnectionCreate(uv_loop_t *loop) {
+    return quic_connection_create_impl(loop, QUIC_CC_TYPE_BBR);
+}
+
+QuicConnection* QuicConnectionCreateWithCC(uv_loop_t *loop, QUIC_CC_TYPE type) {
+    return quic_connection_create_impl(loop, type);
 }
 
 void QuicConnectionDestruct(QuicConnection *conn) {
