@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <csignal>
 #include <memory>
+#include <vector>
 #include <uv.h>
 
 /* Implemented in media_source/moq_source_feeder.c (C ABI). */
@@ -150,6 +151,22 @@ int main(int argc, char *argv[]) {
     }
     g_srv->SetPtoMaxMs(static_cast<uint64_t>(cfg.QuicPtoMaxMs()));
 
+    /* The WebTransport route protocol comes from config, not from a fixed
+     * /moq literal. MoqRfcHandler::IsMoqPath() checks this set. */
+    {
+        std::vector<std::string> moq_paths;
+        for (const auto &sp : cfg.SubPaths()) {
+            if (sp.kind == "moq") {
+                moq_paths.push_back(sp.path);
+            }
+        }
+        cpp_streamer::MoqRfcHandler::SetMoqPaths(moq_paths);
+        if (moq_paths.empty()) {
+            LOG_WARN("[moq] no WebTransport subpath with kind=moq; "
+                     "moq-transport is disabled");
+        }
+    }
+
     for (const auto &sp : cfg.SubPaths()) {
         if (g_srv->AddPath(sp.path,
                            cpp_streamer::MoqHandler::OnSession,
@@ -160,8 +177,8 @@ int main(int argc, char *argv[]) {
             g_srv.reset();
             return 1;
         }
-        LOG_INFO("[moq] add path %s desc=%s",
-                 sp.path.c_str(), sp.desc.c_str());
+        LOG_INFO("[moq] add path %s kind=%s desc=%s",
+                 sp.path.c_str(), sp.kind.c_str(), sp.desc.c_str());
     }
 
     {

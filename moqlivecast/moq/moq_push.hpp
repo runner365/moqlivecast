@@ -11,6 +11,7 @@
 #include <queue>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace cpp_streamer {
@@ -146,6 +147,9 @@ public:
                              const uint8_t *data, size_t len,
                              const std::string &path);
     static void OnSessionClose(WTServerSession &sess, const std::string &path);
+    /* Set the WebTransport subpath routes whose kind is "moq".
+     * Replaces the old hard-coded /moq check; called once at startup. */
+    static void SetMoqPaths(const std::vector<std::string> &paths);
     static bool IsMoqPath(const std::string &path);
     static void AddSubscriber(WTServerSession &sess, MoqPushSession &ms);
     static void RemoveSubscriber(WTServerSession &sess);
@@ -157,6 +161,7 @@ public:
 
 private:
     static std::unordered_map<std::string, std::unique_ptr<MoqPushSession>> sessions_;
+    static std::unordered_set<std::string> moq_paths_;
 };
 
 /* Enable per-video-frame diagnostics. Call once from main(), before uv_run(). */

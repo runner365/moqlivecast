@@ -88,9 +88,12 @@ static bool LoadAlpnList(const YAML::Node &node,
 }
 
 /* key 只用来写日志：subpath 与 moq_lite_subpath 的校验规则一样，报错时要能
- * 看出是哪一项写坏了。 */
+ * 看出是哪一项写坏了。
+ * subpath 需要显式 kind（moq / flv）；moq_lite_subpath 是独立的裸 QUIC
+ * 路由表，不使用 kind。 */
 static bool LoadSubPathList(const char *key, const YAML::Node &node,
-                            std::vector<SubPathItem> &out) {
+                            std::vector<SubPathItem> &out,
+                            bool require_kind) {
     if (!node || !node.IsSequence() || node.size() == 0) {
         LOG_ERROR("[config] %s must be a non-empty list", key);
         return false;
@@ -105,6 +108,14 @@ static bool LoadSubPathList(const char *key, const YAML::Node &node,
         sp.path = NormalizePath(item["path"].as<std::string>());
         if (item["desc"]) {
             sp.desc = item["desc"].as<std::string>();
+        }
+        if (require_kind) {
+            sp.kind = YamlStringOrEmpty(item["kind"]);
+            if (sp.kind != "moq" && sp.kind != "flv") {
+                LOG_ERROR("[config] %s item kind must be moq or flv, got '%s'",
+                          key, sp.kind.c_str());
+                return false;
+            }
         }
         if (sp.path.empty() || sp.path == "/") {
             LOG_ERROR("[config] invalid %s path", key);
@@ -252,7 +263,7 @@ bool Config::Load(const std::string &filename) {
             port_ = srv["port"].as<int>();
         }
         if (srv["subpath"]) {
-            if (!LoadSubPathList("subpath", srv["subpath"], sub_paths_)) {
+            if (!LoadSubPathList("subpath", srv["subpath"], sub_paths_, true)) {
                 return false;
             }
         }
@@ -265,7 +276,7 @@ bool Config::Load(const std::string &filename) {
          * 但给空列表是配置错误（同 subpath），不给"空表"这个中间态。 */
         if (srv["moq_lite_subpath"]) {
             if (!LoadSubPathList("moq_lite_subpath", srv["moq_lite_subpath"],
-                                 moq_lite_sub_paths_)) {
+                                 moq_lite_sub_paths_, false)) {
                 return false;
             }
         } else {

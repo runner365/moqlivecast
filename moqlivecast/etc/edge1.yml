@@ -28,10 +28,12 @@ moq_server:
     - h3
   # WebTransport（h3）的 URL 路径表。
   subpath:
-    - desc: media format is flv
+    - desc: WebTransport FLV
       path: flv
-    - desc: media format is moq
+      kind: flv
+    - desc: Media over WebTransport(quic)
       path: moq
+      kind: moq
   # 裸 QUIC 的 moq-lite 路由表：path 是 SETUP 的 Path（发布端的 origin）。
   # 与 Center 保持一致（anon），这样两边的本地 key 都是 anon/<broadcast>。
   moq_lite_subpath:

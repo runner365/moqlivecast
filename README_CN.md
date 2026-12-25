@@ -131,10 +131,12 @@ moq_server:
   listenip: 0.0.0.0
   port: 4433
   subpath:
-    - desc: media format is flv
+    - desc: WebTransport FLV
       path: flv
-    - desc: media format is moq
+      kind: flv
+    - desc: Media over WebTransport(quic)
       path: moq
+      kind: moq
   certfile: ""
   keyfile: ""
 
@@ -150,8 +152,12 @@ websocket_flv:
 log:
   level: info
   filename: /tmp/moqlivecast.log
-  console: false
+console: false
 ```
+
+WebTransport 的 `subpath` 必须写明 `kind`，只支持两种值：`kind: moq`
+表示 moq-transport draft-22 over WebTransport / HTTP3，`kind: flv` 表示
+WebTransport FLV。裸 QUIC 的 `moq_lite_subpath` 是独立路由表，不使用 `kind`。
 
 ### 浏览器客户端（`tools/moq_js_client`）
 

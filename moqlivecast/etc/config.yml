@@ -17,11 +17,15 @@ moq_server:
     - moq-lite-06
     - h3
   # WebTransport（h3）的 URL 路径表。
+  # kind 只支持 flv / moq：flv = WebTransport FLV，
+  # moq = Media over WebTransport(quic)。
   subpath:
-    - desc: media format is flv
+    - desc: WebTransport FLV
       path: flv
-    - desc: media format is moq
+      kind: flv
+    - desc: Media over WebTransport(quic)
       path: moq
+      kind: moq
   # 裸 QUIC 的 moq-lite 路由表 —— 与上面那张**故意分开**。
   # 这里的 path 是 moq-lite SETUP 的 Path 参数，即发布端的 origin：
   #   moq --connect "moql://host:4433/anon" --broadcast "ford_100.hang"
@@ -123,7 +127,7 @@ cluster:
 #   loop      循环播放；loop 后 DTS/PTS 继续单调递增
 media_sources:
   - id: program-1
-    enable: true
+    enable: false
     type: flv
     app: live
     stream: program1

@@ -11,6 +11,11 @@ namespace cpp_streamer {
 struct SubPathItem {
     std::string desc;
     std::string path;
+    /* WebTransport subpath only:
+     *   moq = moq-transport draft-22 over WebTransport / HTTP3
+     *   flv = WebTransport FLV
+     * moq_lite_subpath is a separate raw-QUIC routing table and does not use this field. */
+    std::string kind;
 };
 
 /* 一个本地媒体源（当前只有 FLV 文件源）。

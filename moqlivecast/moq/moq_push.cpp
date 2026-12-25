@@ -167,9 +167,21 @@ std::vector<uint8_t> EncodeLocObject(uint64_t delta, int64_t ts_ms,
 } /* namespace */
 
 std::unordered_map<std::string, std::unique_ptr<MoqPushSession>> MoqRfcHandler::sessions_;
+std::unordered_set<std::string> MoqRfcHandler::moq_paths_;
+
+static std::string NormalizeMoqRoutePath(const std::string &path) {
+    return (!path.empty() && path[0] == '/') ? path.substr(1) : path;
+}
+
+void MoqRfcHandler::SetMoqPaths(const std::vector<std::string> &paths) {
+    moq_paths_.clear();
+    for (const auto &path : paths) {
+        moq_paths_.insert(NormalizeMoqRoutePath(path));
+    }
+}
 
 bool MoqRfcHandler::IsMoqPath(const std::string &path) {
-    return path == "/moq" || path == "moq";
+    return moq_paths_.find(NormalizeMoqRoutePath(path)) != moq_paths_.end();
 }
 
 void MoqRfcHandler::OnSession(WTServerSession &sess, const std::string &path) {

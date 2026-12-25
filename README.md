@@ -126,10 +126,12 @@ moq_server:
   listenip: 0.0.0.0
   port: 4433
   subpath:
-    - desc: media format is flv
+    - desc: WebTransport FLV
       path: flv
-    - desc: media format is moq
+      kind: flv
+    - desc: Media over WebTransport(quic)
       path: moq
+      kind: moq
   certfile: ""
   keyfile: ""
 
@@ -145,8 +147,13 @@ websocket_flv:
 log:
   level: info
   filename: /tmp/moqlivecast.log
-  console: false
+console: false
 ```
+
+For WebTransport `subpath`, `kind` is required and must be `moq` or `flv`:
+`kind: moq` means moq-transport draft-22 over WebTransport / HTTP3, and
+`kind: flv` means WebTransport FLV. The raw-QUIC `moq_lite_subpath` table is
+separate and does not use `kind`.
 
 ### Browser client (`tools/moq_js_client`)
 
