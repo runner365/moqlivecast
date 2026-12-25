@@ -1682,23 +1682,47 @@ void QuicConnectionAccountRecvBytes(QuicConnection *conn, size_t len) {
     stats_on_recv(conn, len);
 }
 
+/* Only a successfully authenticated QUIC packet may refresh the peer
+ * address, anti-amplification budget, or last-received timestamp.  The
+ * listener routes packets by cleartext DCID before decryption, so updating
+ * any of these from raw datagrams lets a spoofed packet redirect egress.
+ * Replayed packets must not update peer_ip_: their source address is not
+ * the source of the datagram that triggered the replay. */
+static void record_authenticated_datagram(QuicConnection *conn,
+                                          const char *from_ip,
+                                          size_t datagram_len,
+                                          int update_peer,
+                                          int *accounted) {
+    if (*accounted) return;
+    *accounted = 1;
+    if (update_peer) {
+        strncpy(conn->peer_ip_, from_ip, sizeof(conn->peer_ip_) - 1);
+        conn->peer_ip_[sizeof(conn->peer_ip_) - 1] = '\0';
+    }
+    conn->last_rx_ms_ = uv_now(conn->loop_);
+    conn->bytes_recv_addr_val_ += (uint64_t)datagram_len;
+    arm_idle_timer(conn);
+}
+
 void QuicConnectionFeedRaw(QuicConnection *conn,
                            const uint8_t *in_data, size_t in_len,
                            const char *from_ip, int from_port) {
     const uint8_t *data = in_data;
     size_t         len  = in_len;
     uint8_t       *replay_buf_to_free = NULL;  /* 非 NULL 表示来自 goto 回放 */
+    const size_t   datagram_len = in_len;
+    size_t         replay_len = 0;
+    int            replaying = 0;
+    int            current_rx_accounted = 0;
+    int            replay_rx_accounted = 0;
     if (conn->state_ == QUIC_STATE_CLOSED) return;
 
-    conn->last_rx_ms_ = uv_now(conn->loop_);
-    arm_idle_timer(conn);
-
-    /* RFC 9000 §8.1: 记录接收字节用于反放大检测 */
-    conn->bytes_recv_addr_val_ += (uint64_t)len;
+    /* Keep the pre-auth receive statistic, but do not use it as the
+     * address-validation / anti-amplification budget until a packet
+     * successfully authenticates. */
     stats_on_recv(conn, len);
 
     (void)from_port;
-    strncpy(conn->peer_ip_, from_ip, sizeof(conn->peer_ip_) - 1);
 
     if (len < 1) return;
 
@@ -1740,6 +1764,17 @@ feed_replay:
          * 需要先用 initial keys 尝试移除 HP。但由于 HP 只遮挡低 4 位，
          * bits 4-5 (packet type) 是 plaintext 的，所以 raw_type 应该是正确的。 */
         /* 实际上 HP 遮挡低 4 位 (bits 0-3)，bits 4-5 是 long packet type，不受 HP 影响！ */
+
+        /* Initial keys are derived from the cleartext DCID, so they are not
+         * proof of the peer's identity or source address.  Initial packets
+         * must not move the peer address, and are no longer useful once the
+         * handshake is complete. */
+        if (raw_type == QUIC_PKT_INITIAL) {
+            if (conn->handshake_done_) {
+                LOG_DEBUG("[quic-conn] drop Initial packet after handshake done");
+                return;
+            }
+        }
 
         int level;
         QuicCipherKeys *dec_keys;
@@ -1800,6 +1835,10 @@ feed_replay:
             return;
         }
         conn->last_valid_rx_ms_ = uv_now(conn->loop_);
+        record_authenticated_datagram(
+            conn, from_ip, replaying ? replay_len : datagram_len,
+            !replaying && raw_type != QUIC_PKT_INITIAL,
+            replaying ? &replay_rx_accounted : &current_rx_accounted);
 
         /* 收到客户端有效 Handshake 包 → 地址验证完成，解除 3x 反放大限制 */
         if (raw_type == QUIC_PKT_HANDSHAKE && !conn->peer_address_validated_) {
@@ -2397,6 +2436,10 @@ rollback:
 
         if (!keys_ok) return;
         conn->last_valid_rx_ms_ = uv_now(conn->loop_);
+        record_authenticated_datagram(
+            conn, from_ip, replaying ? replay_len : datagram_len,
+            !replaying,
+            replaying ? &replay_rx_accounted : &current_rx_accounted);
 
         /* 收到首个 1-RTT 包 → 对端已完成握手（服务端收到客户端 Finished，
          * 客户端收到服务端 Finished），可安全清理 Handshake 空间。 */
@@ -2785,6 +2828,9 @@ done_short:
         conn->pending_hs_cap_  = 0;
         data = replay;
         len  = rlen;
+        replaying = 1;
+        replay_len = rlen;
+        replay_rx_accounted = 0;
         replay_buf_to_free = replay;  /* 记录原始指针，while 循环中 data 会偏移 */
         goto feed_replay;
     }
@@ -2801,6 +2847,9 @@ done_short:
         conn->pending_1rtt_cap_  = 0;
         data = replay;
         len  = rlen;
+        replaying = 1;
+        replay_len = rlen;
+        replay_rx_accounted = 0;
         replay_buf_to_free = replay;
         goto feed_replay;
     }
